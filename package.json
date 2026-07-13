@@ -1,0 +1,13 @@
+{
+  "name": "void-chat",
+  "version": "1.0.0",
+  "description": "Void — Instant ephemeral chat rooms",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "socket.io": "^4.7.5"
+  }
+}

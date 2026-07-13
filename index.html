@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Void — Instant Chat Rooms</title>
+  <script src="https://cdn.tailwindcss.com">
+  </script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; background: #0f172a; -webkit-tap-highlight-color: transparent; }
+
+    .glass { background: rgba(30, 41, 59, 0.6); backdrop-filter: blur(20px); border: 1px solid rgba(99, 102, 241, 0.1); }
+    .glass-card { background: rgba(30, 41, 59, 0.8); backdrop-filter: blur(24px); border: 1px solid rgba(99, 102, 241, 0.12); box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
+    .glow { box-shadow: 0 0 40px rgba(99, 102, 241, 0.15), 0 0 80px rgba(99, 102, 241, 0.05); }
+
+    .screen { position: fixed; inset: 0; transition: all 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+    .screen-hidden { opacity: 0; pointer-events: none; transform: scale(0.96); }
+    .screen-visible { opacity: 1; pointer-events: all; transform: scale(1); }
+
+    .code-input { width: 3.25rem; height: 4rem; text-align: center; font-size: 1.5rem; font-weight: 700; border-radius: 0.75rem; background: rgba(15, 23, 42, 0.8); border: 2px solid rgba(99, 102, 241, 0.2); color: #e2e8f0; transition: all 0.2s; outline: none; caret-color: #6366f1; text-transform: uppercase; }
+    .code-input:focus { border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2); }
+    .code-input.filled { border-color: #6366f1; background: rgba(99, 102, 241, 0.1); }
+
+    .msg-bubble { max-width: 80%; padding: 0.625rem 1rem; border-radius: 1.125rem; line-height: 1.5; word-wrap: break-word; animation: msgIn 0.25s ease-out; position: relative; }
+    .msg-bubble.you { background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; border-bottom-right-radius: 0.375rem; }
+    .msg-bubble.friend { background: rgba(30, 41, 59, 0.9); color: #cbd5e1; border: 1px solid rgba(99, 102, 241, 0.15); border-bottom-left-radius: 0.375rem; }
+    .msg-bubble.system { background: rgba(99, 102, 241, 0.08); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.12); text-align: center; max-width: 100%; font-size: 0.8125rem; border-radius: 0.75rem; }
+    .msg-bubble.replied { padding-top: 0.375rem; }
+    .msg-bubble .reply-quote { font-size: 0.75rem; padding: 0.375rem 0.625rem; border-radius: 0.5rem; margin-bottom: 0.375rem; display: block; opacity: 0.8; border-left: 3px solid #6366f1; }
+    .msg-bubble.you .reply-quote { background: rgba(0,0,0,0.15); }
+    .msg-bubble.friend .reply-quote { background: rgba(99,102,241,0.08); }
+
+    .msg-actions { position: absolute; top: -1.5rem; right: 0; display: flex; gap: 0.25rem; opacity: 0; transition: opacity 0.15s; z-index: 5; }
+    .msg-row:hover .msg-actions { opacity: 1; }
+    .msg-actions button { width: 1.75rem; height: 1.75rem; border-radius: 0.5rem; background: rgba(30,41,59,0.95); border: 1px solid rgba(99,102,241,0.15); color: #94a3b8; font-size: 0.75rem; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
+    .msg-actions button:hover { background: rgba(99,102,241,0.2); color: #a5b4fc; }
+
+    .msg-reactions { display: flex; gap: 0.25rem; flex-wrap: wrap; margin-top: 0.25rem; }
+    .msg-reactions span { font-size: 0.75rem; padding: 0.125rem 0.375rem; border-radius: 0.375rem; background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.1); cursor: pointer; transition: all 0.15s; user-select: none; }
+    .msg-reactions span:hover { background: rgba(99,102,241,0.2); transform: scale(1.1); }
+    .msg-time { font-size: 0.625rem; opacity: 0.5; margin-top: 0.125rem; }
+    .msg-read { font-size: 0.625rem; opacity: 0.6; margin-top: 0.125rem; display: inline-flex; align-items: center; gap: 0.125rem; }
+    .msg-read.seen { color: #60a5fa; }
+
+    .typing-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #6366f1; margin: 0 1px; animation: typingBounce 1.4s infinite; }
+    .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+    .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+
+    .user-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 8px; flex-shrink: 0; }
+    .user-dot.online { background: #22c55e; box-shadow: 0 0 8px rgba(34,197,94,0.4); }
+    .user-dot.away { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,0.4); }
+    .user-dot.muted { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,0.4); }
+
+    .btn-primary { background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; font-weight: 600; border: none; border-radius: 0.75rem; cursor: pointer; transition: all 0.25s; }
+    .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(99, 102, 241, 0.3); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-secondary { background: rgba(30, 41, 59, 0.8); color: #94a3b8; font-weight: 500; border: 1px solid rgba(99, 102, 241, 0.15); border-radius: 0.75rem; cursor: pointer; transition: all 0.25s; }
+    .btn-secondary:hover { background: rgba(30, 41, 59, 1); border-color: rgba(99, 102, 241, 0.3); color: #e2e8f0; }
+    .btn-danger { background: linear-gradient(135deg, #ef4444, #dc2626); color: #fff; font-weight: 600; border: none; border-radius: 0.75rem; cursor: pointer; transition: all 0.25s; }
+    .btn-danger:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(239,68,68,0.3); }
+
+    .divider { display: flex; align-items: center; gap: 1rem; }
+    .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(99,102,241,0.3), transparent); }
+
+    #chat-messages { scrollbar-width: thin; scrollbar-color: rgba(99,102,241,0.2) transparent; }
+    #chat-messages::-webkit-scrollbar { width: 4px; }
+    #chat-messages::-webkit-scrollbar-track { background: transparent; }
+    #chat-messages::-webkit-scrollbar-thumb { background: rgba(99,102,241,0.2); border-radius: 4px; }
+
+    .sidebar-drawer { position: fixed; top: 0; left: 0; bottom: 0; width: 18rem; max-width: 85vw; z-index: 60; transform: translateX(-100%); transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1); background: rgba(15,23,42,0.97); backdrop-filter: blur(24px); border-right: 1px solid rgba(99,102,241,0.1); display: flex; flex-direction: column; }
+    .sidebar-drawer.open { transform: translateX(0); }
+    .sidebar-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 59; opacity: 0; pointer-events: none; transition: opacity 0.35s ease; backdrop-filter: blur(4px); }
+    .sidebar-overlay.open { opacity: 1; pointer-events: all; }
+
+    .emoji-picker { position: absolute; bottom: 100%; left: 0; margin-bottom: 0.5rem; width: 18rem; max-height: 16rem; overflow-y: auto; background: rgba(15,23,42,0.98); border: 1px solid rgba(99,102,241,0.15); border-radius: 1rem; padding: 0.75rem; display: none; z-index: 20; scrollbar-width: thin; }
+    .emoji-picker.open { display: block; }
+    .emoji-picker .emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 0.25rem; }
+    .emoji-picker .emoji-grid button { font-size: 1.25rem; padding: 0.25rem; border-radius: 0.375rem; background: transparent; border: none; cursor: pointer; transition: background 0.15s; text-align: center; line-height: 1; }
+    .emoji-picker .emoji-grid button:hover { background: rgba(99,102,241,0.15); }
+
+    .reaction-picker { display: none; position: absolute; bottom: 100%; left: 0; background: rgba(15,23,42,0.98); border: 1px solid rgba(99,102,241,0.15); border-radius: 2rem; padding: 0.375rem; z-index: 15; gap: 0.125rem; white-space: nowrap; }
+    .reaction-picker.open { display: flex; }
+    .reaction-picker button { font-size: 1.25rem; width: 2rem; height: 2rem; border-radius: 50%; background: transparent; border: none; cursor: pointer; transition: all 0.15s; display: flex; align-items: center; justify-content: center; }
+    .reaction-picker button:hover { background: rgba(99,102,241,0.15); transform: scale(1.2); }
+
+    .reply-bar { display: none; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; background: rgba(99,102,241,0.08); border-top: 1px solid rgba(99,102,241,0.1); font-size: 0.8125rem; border-radius: 0.5rem; margin-bottom: 0.375rem; }
+    .reply-bar.open { display: flex; }
+    .reply-bar .reply-preview { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #94a3b8; }
+    .reply-bar .reply-preview strong { color: #a5b4fc; }
+    .reply-bar button { background: none; border: none; color: #64748b; cursor: pointer; padding: 0.25rem; border-radius: 0.375rem; font-size: 1rem; line-height: 1; }
+    .reply-bar button:hover { color: #ef4444; background: rgba(239,68,68,0.1); }
+
+    .countdown { font-variant-numeric: tabular-nums; }
+
+    .toast-container { position: fixed; top: 1rem; right: 1rem; z-index: 999; display: flex; flex-direction: column; gap: 0.5rem; pointer-events: none; }
+    .toast { padding: 0.75rem 1.125rem; border-radius: 0.75rem; background: rgba(15,23,42,0.96); border: 1px solid rgba(99,102,241,0.15); color: #e2e8f0; font-size: 0.875rem; box-shadow: 0 8px 32px rgba(0,0,0,0.4); animation: toastIn 0.3s ease-out; pointer-events: all; backdrop-filter: blur(12px); display: flex; align-items: center; gap: 0.5rem; }
+    .toast.removing { animation: toastOut 0.25s ease-in forwards; }
+
+    .file-attachment { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; background: rgba(0,0,0,0.1); border-radius: 0.5rem; margin-top: 0.25rem; }
+    .file-attachment img { max-width: 12rem; max-height: 12rem; border-radius: 0.5rem; display: block; cursor: pointer; }
+    .file-attachment .file-icon { font-size: 1.5rem; }
+
+    .voice-msg { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0; }
+    .voice-msg audio { height: 2rem; border-radius: 0.375rem; }
+
+    @keyframes msgIn { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes typingBounce { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } }
+    @keyframes toastIn { from { opacity: 0; transform: translateX(100%) scale(0.9); } to { opacity: 1; transform: translateX(0) scale(1); } }
+    @keyframes toastOut { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(100%); } }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(99,102,241,0.4); } 70% { box-shadow: 0 0 0 12px rgba(99,102,241,0); } 100% { box-shadow: 0 0 0 0 rgba(99,102,241,0); } }
+    @keyframes recordingPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    @keyframes shrinkOut { from { transform: scale(1); opacity: 1; } to { transform: scale(0.9); opacity: 0; } }
+    @keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(4px); } }
+
+    .animate-fade-up { animation: fadeUp 0.4s ease-out; }
+    .pulse-indigo { animation: pulse-ring 2s infinite; }
+    .recording-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; display: inline-block; animation: recordingPulse 1s infinite; }
+
+    @media (max-width: 768px) {
+      .code-input { width: 2.75rem; height: 3.5rem; font-size: 1.25rem; }
+      .msg-bubble { max-width: 90%; }
+      .emoji-picker { width: 16rem; left: 0; right: auto; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="toast-container" id="toast-container"></div>
+
+<!-- ==================== LOBBY SCREEN ==================== -->
+<div id="lobby-screen" class="screen screen-visible flex items-center justify-center p-4" style="background: radial-gradient(ellipse at 50% 0%, rgba(99,102,241,0.08) 0%, transparent 60%), #0f172a;">
+  <div class="glass-card rounded-3xl p-6 sm:p-10 w-full max-w-md glow animate-fade-up">
+    <div class="text-center mb-6">
+      <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-500/10 mb-3 pulse-indigo">
+        <svg class="w-7 h-7 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" /></svg>
+      </div>
+      <h1 class="text-3xl font-extrabold text-white tracking-tight">Void</h1>
+      <p class="text-slate-400 text-sm mt-1">Instant ephemeral chat rooms</p>
+    </div>
+
+    <div class="mb-4">
+      <label class="text-xs font-semibold text-slate-400 uppercase tracking-widest block mb-1.5">Nickname</label>
+      <input id="nickname-input" type="text" maxlength="20" placeholder="Your nickname..."
+        class="w-full px-4 py-3 rounded-xl bg-slate-800/60 border border-slate-700/50 text-slate-200 placeholder-slate-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all text-sm" />
+    </div>
+
+    <!-- Room Name -->
+    <div class="mb-4">
+      <label class="text-xs font-semibold text-slate-400 uppercase tracking-widest block mb-1.5">Room Name <span class="text-slate-600 normal-case">(optional)</span></label>
+      <input id="room-name-input" type="text" maxlength="30" placeholder="e.g. Gaming Squad"
+        class="w-full px-4 py-3 rounded-xl bg-slate-800/60 border border-slate-700/50 text-slate-200 placeholder-slate-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all text-sm" />
+    </div>
+
+    <button id="create-room-btn" class="btn-primary w-full py-3.5 text-base flex items-center justify-center gap-2">
+      <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+      Create Instant Room
+    </button>
+
+    <div class="divider my-6">
+      <span class="text-xs font-semibold text-slate-500 uppercase tracking-widest">or join one</span>
+    </div>
+
+    <!-- Join -->
+    <div>
+      <label class="text-xs font-semibold text-slate-400 uppercase tracking-widest block mb-2.5 text-center">Room Code</label>
+      <div class="flex justify-center gap-2 sm:gap-3 mb-4" id="code-container">
+        <input class="code-input" type="text" maxlength="1" data-index="0" autocomplete="off" />
+        <input class="code-input" type="text" maxlength="1" data-index="1" autocomplete="off" />
+        <input class="code-input" type="text" maxlength="1" data-index="2" autocomplete="off" />
+        <input class="code-input" type="text" maxlength="1" data-index="3" autocomplete="off" />
+      </div>
+      <button id="join-room-btn" class="btn-secondary w-full py-3 text-sm flex items-center justify-center gap-2" disabled>
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" /></svg>
+        Join Room
+      </button>
+    </div>
+
+    <p class="text-center text-xs text-slate-600 mt-6">No sign-up required. Rooms are temporary.</p>
+  </div>
+</div>
+
+<!-- ==================== CHAT SCREEN ==================== -->
+<div id="chat-screen" class="screen screen-hidden flex flex-col" style="background: radial-gradient(ellipse at 80% 20%, rgba(99,102,241,0.06) 0%, transparent 50%), #0f172a;">
+
+  <!-- Top bar -->
+  <header class="glass border-b border-slate-700/30 px-3 sm:px-5 py-2.5 flex items-center justify-between shrink-0 z-10">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <button id="sidebar-toggle" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700/50 transition-all shrink-0">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" /></svg>
+      </button>
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center shrink-0">
+          <svg class="w-4 h-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" /></svg>
+        </div>
+        <div class="min-w-0">
+          <h2 class="text-sm font-semibold text-white truncate" id="chat-room-name">Loading...</h2>
+          <p class="text-xs text-slate-500 truncate" id="chat-room-code"></p>
+        </div>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="countdown text-xs text-indigo-400 font-semibold hidden sm:inline-flex items-center gap-1" id="room-countdown"></span>
+      <span class="hidden sm:inline-flex items-center gap-1 text-xs text-slate-400">
+        <span class="user-dot online"></span>
+        <span id="online-count">0</span>
+      </span>
+      <button id="share-room-btn" class="btn-secondary text-xs px-2.5 py-2 flex items-center gap-1" title="Share room code">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
+        Share
+      </button>
+      <button id="leave-room-btn" class="btn-secondary text-xs px-2.5 py-2 flex items-center gap-1">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" /></svg>
+        Leave
+      </button>
+    </div>
+  </header>
+
+  <!-- Main -->
+  <div class="flex flex-1 min-h-0 relative">
+
+    <!-- Sidebar Drawer -->
+    <aside id="chat-sidebar" class="sidebar-drawer">
+      <div class="p-4 border-b border-slate-700/20 flex items-center justify-between">
+        <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-widest">Room Details</h3>
+        <button id="sidebar-close-btn" class="p-1 rounded-lg text-slate-500 hover:text-white hover:bg-slate-700/50 transition-all">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="p-4 border-b border-slate-700/20 space-y-2 text-sm">
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">Room</span>
+          <span class="text-slate-200 font-medium truncate ml-2" id="sidebar-room-name">-</span>
+        </div>
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">Code</span>
+          <span class="text-indigo-400 font-mono font-bold flex items-center gap-1.5" id="sidebar-room-code">- <button id="copy-code-btn" class="p-1 rounded hover:bg-indigo-500/20 transition-all" title="Copy code"><svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184" /></svg></button></span>
+        </div>
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">Created</span>
+          <span class="text-slate-200 text-xs" id="sidebar-room-time">-</span>
+        </div>
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">Expires in</span>
+          <span class="text-orange-400 text-xs font-semibold countdown" id="sidebar-room-expiry">-</span>
+        </div>
+        <div class="flex justify-between items-center">
+          <span class="text-slate-400">Role</span>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 font-medium" id="sidebar-role">Member</span>
+        </div>
+      </div>
+
+      <div class="flex-1 p-4 overflow-y-auto">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-widest">Active Users</h3>
+          <span class="text-xs text-slate-500" id="sidebar-user-count">0</span>
+        </div>
+        <div id="user-list" class="space-y-1"></div>
+      </div>
+
+      <div class="p-4 border-t border-slate-700/20">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-full bg-indigo-500/20 flex items-center justify-center text-xs font-bold text-indigo-400" id="sidebar-avatar">U</div>
+          <div>
+            <p class="text-sm font-medium text-slate-200" id="sidebar-nickname">-</p>
+            <p class="text-xs text-slate-500">You</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+    <!-- Chat panel -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Drop zone overlay -->
+      <div id="drop-zone" class="hidden absolute inset-0 z-30 flex items-center justify-center pointer-events-none" style="background: rgba(99,102,241,0.08); backdrop-filter: blur(8px);">
+        <div class="text-center pointer-events-none">
+          <svg class="w-12 h-12 text-indigo-400 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" /></svg>
+          <p class="text-indigo-300 font-semibold">Drop files here</p>
+        </div>
+      </div>
+
+      <!-- Messages -->
+      <div id="chat-messages" class="flex-1 overflow-y-auto p-3 sm:p-5 space-y-2.5"></div>
+
+      <!-- Typing indicator -->
+      <div id="typing-indicator" class="px-4 sm:px-6 py-1 text-xs text-slate-500 italic hidden">
+        <span id="typing-name">Someone</span> is typing<span class="typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
+      </div>
+
+      <!-- Reply bar -->
+      <div id="reply-bar" class="reply-bar px-3 sm:px-5">
+        <span class="text-xs text-indigo-400 shrink-0 font-medium">Replying</span>
+        <span class="reply-preview" id="reply-preview"></span>
+        <button id="reply-close-btn" title="Cancel reply">&times;</button>
+      </div>
+
+      <!-- Input dock -->
+      <div class="glass border-t border-slate-700/30 px-3 sm:px-5 py-2.5 shrink-0 relative">
+        <div id="emoji-picker" class="emoji-picker">
+          <div class="emoji-grid" id="emoji-grid"></div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="emoji-btn" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700/50 transition-all shrink-0" title="Emoji">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.182 15.182a4.5 4.5 0 01-6.364 0M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm-.375 0h.008v.015h-.008V9.75zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75zm-.375 0h.008v.015h-.008V9.75z" /></svg>
+          </button>
+          <button id="file-btn" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700/50 transition-all shrink-0" title="Attach file">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13" /></svg>
+          </button>
+          <input id="file-input" type="file" multiple accept="image/*,.pdf,.doc,.docx,.txt,.zip" class="hidden" />
+          <button id="voice-btn" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700/50 transition-all shrink-0" title="Voice message">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" /></svg>
+          </button>
+          <div class="flex-1 relative">
+            <input id="chat-input" type="text" placeholder="Type a message..." autocomplete="off"
+              class="w-full px-4 py-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50 text-slate-200 placeholder-slate-500 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition-all text-sm pr-12" />
+            <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-600 pointer-events-none" id="char-count">0</span>
+          </div>
+          <button id="send-btn" class="btn-primary p-2.5 rounded-xl flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0" disabled>
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" /></svg>
+          </button>
+        </div>
+        <!-- Recording indicator -->
+        <div id="recording-bar" class="hidden flex items-center gap-2 px-1 py-1.5 text-sm">
+          <span class="recording-dot"></span>
+          <span class="text-red-400 font-medium">Recording...</span>
+          <span class="text-slate-400 font-mono text-xs" id="recording-timer">0:00</span>
+          <div class="flex-1"></div>
+          <button id="cancel-recording-btn" class="text-xs px-3 py-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-700 transition-all">Cancel</button>
+          <button id="send-recording-btn" class="text-xs px-3 py-1.5 rounded-lg bg-indigo-500 text-white hover:bg-indigo-600 transition-all font-medium">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+window.onerror = function(msg, url, line) {
+  const c = document.getElementById('toast-container');
+  if (c) {
+    const d = document.createElement('div');
+    d.className = 'toast';
+    d.style.borderColor = '#ef4444';
+    d.innerHTML = `<span>⚠️</span><span>Error: ${msg} (line ${line})</span>`;
+    c.appendChild(d);
+    setTimeout(() => { d.classList.add('removing'); setTimeout(() => d.remove(), 300); }, 5000);
+  }
+};
+
+// ================================================================
+// STATE
+// ================================================================
+const state = {
+  nickname: '',
+  roomCode: '',
+  roomName: '',
+  createdAt: new Date(),
+  users: [],
+  messages: [],
+  isCreator: false,
+  replyTo: null,
+  expiryMinutes: 0,
+  expiryTimer: null,
+  mutedUsers: new Set(),
+};
+
+const socket = io({ transports: ['websocket', 'polling'] });
+
+let msgIdCounter = 0;
+function nextMsgId() { return ++msgIdCounter; }
+
+// ================================================================
+// TOAST
+// ================================================================
+function toast(msg, icon = '') {
+  const c = document.getElementById('toast-container');
+  const d = document.createElement('div');
+  d.className = 'toast';
+  d.innerHTML = `${icon ? `<span>${icon}</span>` : ''}<span>${msg}</span>`;
+  c.appendChild(d);
+  setTimeout(() => { d.classList.add('removing'); setTimeout(() => d.remove(), 300); }, 3000);
+}
+
+// ================================================================
+// DOM REFS
+// ================================================================
+const lobbyScreen = document.getElementById('lobby-screen');
+const chatScreen = document.getElementById('chat-screen');
+const nicknameInput = document.getElementById('nickname-input');
+const roomNameInput = document.getElementById('room-name-input');
+const createBtn = document.getElementById('create-room-btn');
+const joinBtn = document.getElementById('join-room-btn');
+const codeInputs = document.querySelectorAll('.code-input');
+const leaveBtn = document.getElementById('leave-room-btn');
+const shareBtn = document.getElementById('share-room-btn');
+const chatMessages = document.getElementById('chat-messages');
+const chatInput = document.getElementById('chat-input');
+const sendBtn = document.getElementById('send-btn');
+const charCount = document.getElementById('char-count');
+const typingIndicator = document.getElementById('typing-indicator');
+const typingName = document.getElementById('typing-name');
+const userList = document.getElementById('user-list');
+const onlineCount = document.getElementById('online-count');
+const sidebarUserCount = document.getElementById('sidebar-user-count');
+const sidebarToggle = document.getElementById('sidebar-toggle');
+const sidebarClose = document.getElementById('sidebar-close-btn');
+const sidebar = document.getElementById('chat-sidebar');
+const overlay = document.getElementById('sidebar-overlay');
+const copyCodeBtn = document.getElementById('copy-code-btn');
+const roomCountdown = document.getElementById('room-countdown');
+const sidebarRoomExpiry = document.getElementById('sidebar-room-expiry');
+const sidebarRole = document.getElementById('sidebar-role');
+
+const chatRoomName = document.getElementById('chat-room-name');
+const chatRoomCode = document.getElementById('chat-room-code');
+const sidebarRoomName = document.getElementById('sidebar-room-name');
+const sidebarRoomCode = document.getElementById('sidebar-room-code');
+const sidebarRoomTime = document.getElementById('sidebar-room-time');
+const sidebarNickname = document.getElementById('sidebar-nickname');
+const sidebarAvatar = document.getElementById('sidebar-avatar');
+
+// Emoji
+const emojiBtn = document.getElementById('emoji-btn');
+const emojiPicker = document.getElementById('emoji-picker');
+const emojiGrid = document.getElementById('emoji-grid');
+
+// File
+const fileBtn = document.getElementById('file-btn');
+const fileInput = document.getElementById('file-input');
+const dropZone = document.getElementById('drop-zone');
+
+// Voice
+const voiceBtn = document.getElementById('voice-btn');
+const recordingBar = document.getElementById('recording-bar');
+const recordingTimer = document.getElementById('recording-timer');
+const cancelRecordingBtn = document.getElementById('cancel-recording-btn');
+const sendRecordingBtn = document.getElementById('send-recording-btn');
+
+// Reply
+const replyBar = document.getElementById('reply-bar');
+const replyPreview = document.getElementById('reply-preview');
+const replyCloseBtn = document.getElementById('reply-close-btn');
+const inputRow = document.querySelector('#chat-screen .glass .flex');
+
+// ================================================================
+// SCREEN TRANSITIONS
+// ================================================================
+function showScreen(screen) {
+  [lobbyScreen, chatScreen].forEach(s => {
+    s.classList.toggle('screen-hidden', s !== screen);
+    s.classList.toggle('screen-visible', s === screen);
+  });
+  if (screen === chatScreen) scrollToBottom();
+}
+
+// ================================================================
+// CODE INPUT
+// ================================================================
+let codeValues = ['', '', '', ''];
+codeInputs.forEach((input, i) => {
+  input.addEventListener('input', () => {
+    const val = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    input.value = val;
+    codeValues[i] = val;
+    input.classList.toggle('filled', val.length === 1);
+    if (val.length === 1 && i < 3) codeInputs[i + 1].focus();
+    updateJoinBtn();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Backspace' && !input.value && i > 0) {
+      codeInputs[i - 1].focus();
+      codeInputs[i - 1].value = '';
+      codeValues[i - 1] = '';
+      codeInputs[i - 1].classList.remove('filled');
+      updateJoinBtn();
+    }
+    if (e.key === 'Enter') { const full = codeValues.every(v => v.length === 1); if (full) attemptJoin(); }
+  });
+  input.addEventListener('focus', () => input.select());
+});
+
+function updateJoinBtn() {
+  const full = codeValues.every(v => v.length === 1);
+  joinBtn.disabled = !full;
+  if (full) { joinBtn.classList.remove('btn-secondary'); joinBtn.classList.add('btn-primary'); }
+  else { joinBtn.classList.remove('btn-primary'); joinBtn.classList.add('btn-secondary'); }
+}
+function getRoomCode() { return codeValues.join(''); }
+function resetCodeInputs() {
+  codeValues = ['', '', '', ''];
+  codeInputs.forEach(inp => { inp.value = ''; inp.classList.remove('filled'); });
+  codeInputs[0].focus();
+  updateJoinBtn();
+}
+
+// ================================================================
+// NICKNAME / ROOM NAME
+// ================================================================
+function getValidNickname() { const r = nicknameInput.value.trim(); return r || 'Anonymous'; }
+function getRoomName() { const r = roomNameInput.value.trim(); return r || `${getValidNickname()}'s Room`; }
+
+// ================================================================
+// GENERATE CODE
+// ================================================================
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+// ================================================================
+// MARKDOWN PARSER (simple)
+// ================================================================
+function parseMarkdown(text) {
+  return text
+    .replace(/`([^`]+)`/g, '<code class="text-indigo-300 bg-indigo-500/10 px-1 rounded text-xs">$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/~~(.+?)~~/g, '<del>$1</del>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" class="underline text-indigo-300 hover:text-indigo-200">$1</a>')
+    .replace(/\n/g, '<br/>');
+}
+
+// ================================================================
+// MESSAGE SYSTEM
+// ================================================================
+let messageElements = new Map();
+
+function addMessage(type, name, text, opts = {}) {
+  const msg = { id: nextMsgId(), type, name, text, time: new Date(), reactions: [], read: false, ...opts };
+  state.messages.push(msg);
+  renderMessage(msg);
+  scrollToBottom();
+  return msg;
+}
+
+function renderMessage(msg) {
+  const row = document.createElement('div');
+  row.className = `flex ${msg.type === 'you' ? 'justify-end' : msg.type === 'system' ? 'justify-center' : 'justify-start'} animate-fade-up msg-row`;
+  row.dataset.msgId = msg.id;
+
+  let bubbleClass = 'msg-bubble ';
+  if (msg.type === 'you') bubbleClass += 'you';
+  else if (msg.type === 'system') bubbleClass += 'system';
+  else bubbleClass += 'friend';
+
+  let inner = '';
+
+  // Reply quote
+  if (msg.replyTo) {
+    inner += `<span class="reply-quote">↩ <strong>${escapeHtml(msg.replyTo.name)}</strong>: ${escapeHtml(msg.replyTo.text.substring(0, 60))}${msg.replyTo.text.length > 60 ? '…' : ''}</span>`;
+  }
+
+  // File attachment
+  if (msg.file) {
+    if (msg.file.type.startsWith('image/')) {
+      inner += `<div class="file-attachment"><img src="${msg.file.data}" alt="${escapeHtml(msg.file.name)}" onclick="window.open('${msg.file.data}','_blank')"/></div>`;
+    } else {
+      inner += `<div class="file-attachment"><span class="file-icon">📎</span><a href="${msg.file.data}" download="${escapeHtml(msg.file.name)}" class="text-indigo-300 underline text-sm truncate">${escapeHtml(msg.file.name)}</a></div>`;
+    }
+  }
+
+  // Voice message
+  if (msg.voice) {
+    inner += `<div class="voice-msg"><audio controls src="${msg.voice}" style="height:2rem"></audio></div>`;
+  }
+
+  // Text
+  if (msg.text) {
+    if (msg.type === 'system') {
+      inner += msg.text;
+    } else {
+      if (msg.type === 'friend') {
+        inner += `<div class="text-xs text-indigo-400 font-semibold mb-0.5">${escapeHtml(msg.name)}</div>`;
+      }
+      inner += `<div>${parseMarkdown(escapeHtml(msg.text))}</div>`;
+    }
+  }
+
+  // Time
+  const t = msg.time;
+  const timeStr = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  inner += `<div class="msg-time">${timeStr}${msg.edited ? ' (edited)' : ''}</div>`;
+
+  // Reactions
+  if (msg.reactions && msg.reactions.length > 0) {
+    const counts = {};
+    msg.reactions.forEach(r => { counts[r] = (counts[r] || 0) + 1; });
+    inner += `<div class="msg-reactions">${Object.entries(counts).map(([emoji, count]) => `<span data-emoji="${emoji}">${emoji} ${count}</span>`).join('')}</div>`;
+  }
+
+  // Actions (hover)
+  if (msg.type !== 'system') {
+    inner = `<div class="msg-actions">
+      <button data-action="reply" title="Reply">↩</button>
+      <button data-action="react" title="React">😊</button>
+    </div>` + inner;
+  }
+
+  row.innerHTML = `<div class="${bubbleClass}">${inner}</div>`;
+  chatMessages.appendChild(row);
+  messageElements.set(msg.id, row);
+
+  // Event delegation for actions
+  const bubble = row.querySelector('.msg-bubble');
+  if (bubble) {
+    bubble.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      e.stopPropagation();
+      if (btn.dataset.action === 'reply') { setReply(msg); }
+      if (btn.dataset.action === 'react') { toggleReactionPicker(msg.id); }
+    });
+    // Reaction clicks
+    bubble.addEventListener('click', (e) => {
+      const reactSpan = e.target.closest('.msg-reactions span');
+      if (reactSpan) {
+        const emoji = reactSpan.dataset.emoji;
+        toggleReaction(msg.id, emoji);
+      }
+    });
+  }
+}
+
+function updateMessageReactions(msgId) {
+  const row = messageElements.get(msgId);
+  if (!row) return;
+  const msg = state.messages.find(m => m.id === msgId);
+  if (!msg) return;
+  const oldReactions = row.querySelector('.msg-reactions');
+  if (oldReactions) oldReactions.remove();
+  if (msg.reactions.length === 0) return;
+  const counts = {};
+  msg.reactions.forEach(r => { counts[r] = (counts[r] || 0) + 1; });
+  const div = document.createElement('div');
+  div.className = 'msg-reactions';
+  div.innerHTML = Object.entries(counts).map(([emoji, count]) => `<span data-emoji="${emoji}">${emoji} ${count}</span>`).join('');
+  row.querySelector('.msg-bubble').appendChild(div);
+  div.addEventListener('click', (e) => {
+    const span = e.target.closest('.msg-reactions span');
+    if (span) toggleReaction(msgId, span.dataset.emoji);
+  });
+}
+
+// ================================================================
+// REACTIONS
+// ================================================================
+let activeReactionPicker = null;
+
+function toggleReactionPicker(msgId) {
+  if (activeReactionPicker) {
+    activeReactionPicker.remove();
+    activeReactionPicker = null;
+    return;
+  }
+  const row = messageElements.get(msgId);
+  if (!row) return;
+  const bubble = row.querySelector('.msg-bubble');
+  if (!bubble) return;
+
+  const picker = document.createElement('div');
+  picker.className = 'reaction-picker open';
+  const emojis = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '🙏'];
+  picker.innerHTML = emojis.map(e => `<button data-emoji="${e}">${e}</button>`).join('');
+  bubble.style.position = 'relative';
+  bubble.appendChild(picker);
+  activeReactionPicker = picker;
+
+  picker.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-emoji]');
+    if (!btn) return;
+    toggleReaction(msgId, btn.dataset.emoji);
+    picker.remove();
+    activeReactionPicker = null;
+  });
+
+  // Close on click outside
+  const close = (e) => {
+    if (!picker.contains(e.target) && !e.target.closest('[data-action="react"]')) {
+      picker.remove();
+      activeReactionPicker = null;
+      document.removeEventListener('click', close);
+    }
+  };
+  setTimeout(() => document.addEventListener('click', close), 10);
+}
+
+function toggleReaction(msgId, emoji) {
+  const msg = state.messages.find(m => m.id === msgId);
+  if (!msg) return;
+  const idx = msg.reactions.indexOf(emoji);
+  if (idx > -1) msg.reactions.splice(idx, 1);
+  else msg.reactions.push(emoji);
+  updateMessageReactions(msgId);
+  socket.emit('reaction', { code: state.roomCode, msgId, emoji, add: idx === -1 });
+}
+
+// ================================================================
+// REPLY
+// ================================================================
+function setReply(msg) {
+  state.replyTo = { id: msg.id, name: msg.name, text: msg.text || '[File]' };
+  replyPreview.innerHTML = `<strong>${escapeHtml(msg.name)}</strong>: ${escapeHtml(msg.text ? msg.text.substring(0, 80) : '[File]')}`;
+  replyBar.classList.add('open');
+  chatInput.focus();
+}
+replyCloseBtn.addEventListener('click', () => {
+  state.replyTo = null;
+  replyBar.classList.remove('open');
+});
+
+// ================================================================
+// READ RECEIPTS
+// ================================================================
+function markAsRead(msgId) {
+  const msg = state.messages.find(m => m.id === msgId);
+  if (!msg) return;
+  msg.read = true;
+}
+
+// ================================================================
+// EMOJI PICKER
+// ================================================================
+const EMOJIS = ['😀','😃','😄','😁','😅','😂','🤣','😊','😇','🙂','😉','😌','😍','🥰','😘','😗','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','🤐','🤨','😐','😑','😶','😏','😒','🙄','😬','🤥','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🥴','😵','🤯','🤠','🥳','🥸','😎','🤓','🧐','😕','😟','🙁','😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭','😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬','👋','🤚','🖐','✋','🖖','👌','🤌','🤏','✌','🤞','🫰','🤟','🤘','🤙','👈','👉','👆','🖕','👇','👍','👎','👊','✊','🤛','🤜','👏','🙌','🫶','👐','🤲','🤝','🙏','✍','💅','🤳','💪','🦵','🦶','👂','🦻','👃','🧠','🦷','👅','👁','👀','🗣','👤','👥','🫂','👶','👧','🧒','👦','👩','🧑','👨','👩‍🦱','🧑‍🦱','👩‍🦰','🧑‍🦰','👩‍🦳','🧑‍🦳','👩‍🦲','🧑‍🦲','👨‍🦱','👨‍🦰','👨‍🦳','👨‍🦲','👩‍🦱','🧑‍🦱','👩‍🦰','🧑‍🦰','👩‍🦳','🧑‍🦳','👩‍🦲','🧑‍🦲','👨‍🦱','👨‍🦰','👨‍🦳','👨‍🦲','🧔','💑','❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣','💕','💞','💓','💗','💖','💘','💝','💟','☮','✝','☪','🕉','☸','✡','🔯','🕎','☯','🛐','⛎','♈','♉','♊','♋','♌','♍','♎','♏','♐','♑','♒','♓','🆔','⚛','🉑','☢','☣','📴','📳','🈶','🈚','🈸','🈺','🈷','✴','🆚','💮','🉐','㊙','㊗','🈴','🈵','🈹','🈲','🅰','🅱','🆎','🆑','🅾','🆘','❌','⭕','🛑','⛔','📛','🚫','💯','💢','♨','🚷','🚯','🚳','🚱','🔞','📵','🚭','❗','❕','❓','❔','‼','⁉','🔅','🔆','〽','⚠','🚸','🔱','⚜','🔰','♻','✅','🈯','💹','❇','✳','❎','🌐','💠','Ⓜ','🌀','💤','🏧','🚾','♿','🅿','🈳','🈂','🛂','🛃','🛄','🛅','🚹','🚺','🚼','⚧','🚻','🚮','🎦','📶','🈁','🔣','💱','🔤','🔡','🔠','🔢','🔣','🔤','🆒','🆓','🆕','🆖','🆗','🆙','🆚','🇺','🇳','🇬','🇧','🇷','🇦','🇨','🇦','🇩','🇪','🇫','🇮','🇱','🇵','🇸','🇹','🇯','🇵','🇰','🇷','🇺','🇺','🇸','🇻','🇳','🇿','🇦','🇦','🇫','🇦','🇬','🇦','🇭','🇺','🇮','🇸','🇩','🇰','🇫','🇮','🇫','🇷','🇩','🇪','🇬','🇷','🇭','🇰','🇮','🇳','🇮','🇩','🇮','🇱','🇮','🇷','🇮','🇪','🇮','🇸','🇮','🇹','🇯','🇲','🇯','🇵','🇰','🇪','🇰','🇼','🇱','🇦','🇱','🇻','🇱','🇧','🇱','🇮','🇱','🇾','🇲','🇴','🇲','🇹','🇲','🇭','🇲','🇽','🇲','🇾','🇲','🇿','🇳','🇦','🇳','🇷','🇳','🇵','🇳','🇱','🇳','🇨','🇳','🇿','🇳','🇮','🇳','🇪','🇳','🇬','🇳','🇴','🇴','🇲','🇵','🇰','🇵','🇼','🇵','🇸','🇵','🇪','🇵','🇭','🇵','🇱','🇵','🇹','🇵','🇷','🇶','🇦','🇷','🇪','🇷','🇴','🇷','🇺','🇷','🇼','🇸','🇭','🇸','🇳','🇸','🇧','🇸','🇴','🇿','🇦','🇬','🇸','🇸','🇬','🇸','🇪','🇸','🇮','🇸','🇰','🇸','🇮','🇸','🇧','🇸','🇱','🇸','🇴','🇸','🇿','🇸','🇹','🇸','🇩','🇸','🇷','🇸','🇿','🇸','🇪','🇸','🇨','🇸','🇬','🇸','🇮','🇸','🇰','🇸','🇮','🇹','🇸','🇧','🇸','🇱','🇸','🇴','🇸','🇿','🇸','🇹','🇸','🇩','🇸','🇷','🇸','🇿'];
+
+// Render emoji grid
+if (emojiGrid) {
+  emojiGrid.innerHTML = EMOJIS.map(e => `<button data-emoji="${e}">${e}</button>`).join('');
+}
+
+emojiBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  emojiPicker.classList.toggle('open');
+});
+emojiGrid.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-emoji]');
+  if (!btn) return;
+  chatInput.value += btn.dataset.emoji;
+  chatInput.dispatchEvent(new Event('input'));
+  chatInput.focus();
+});
+document.addEventListener('click', () => emojiPicker.classList.remove('open'));
+
+// ================================================================
+// FILE SHARING
+// ================================================================
+fileBtn.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  for (const file of fileInput.files) handleFile(file);
+  fileInput.value = '';
+});
+
+// Drag & drop
+let dragCounter = 0;
+document.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  dragCounter++;
+  if (dragCounter === 1) dropZone.classList.remove('hidden');
+});
+document.addEventListener('dragleave', (e) => {
+  e.preventDefault();
+  dragCounter--;
+  if (dragCounter === 0) dropZone.classList.add('hidden');
+});
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragCounter = 0;
+  dropZone.classList.add('hidden');
+  for (const file of e.dataTransfer.files) handleFile(file);
+});
+
+// Share button
+shareBtn.addEventListener('click', () => {
+  const text = `Join my Void chat room!\nRoom code: ${state.roomCode}\n${window.location.origin}${window.location.pathname}`;
+  if (navigator.share) {
+    navigator.share({ title: 'Void Chat', text }).catch(() => {});
+  } else {
+    navigator.clipboard.writeText(state.roomCode).then(() => toast('Room code copied!', '📋')).catch(() => toast('Failed to copy', '⚠️'));
+  }
+});
+
+// Copy code (initial sidebar button)
+if (copyCodeBtn) {
+  copyCodeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(state.roomCode || '').then(() => toast('Code copied!', '📋')).catch(() => toast('Failed to copy', '⚠️'));
+  });
+}
+
+function handleFile(file) {
+  if (file.size > 10 * 1024 * 1024) { toast('File too large (max 10MB)', '⚠️'); return; }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const isImg = file.type.startsWith('image/');
+    const fileData = { name: file.name, type: file.type, data: e.target.result };
+    addMessage('you', state.nickname, isImg ? '' : `📎 ${file.name}`, { file: fileData });
+    toast(`Sent ${file.name}`, '📎');
+    scrollToBottom();
+    socket.emit('fileMessage', { code: state.roomCode, file: fileData, nickname: state.nickname });
+  };
+  reader.readAsDataURL(file);
+}
+
+// ================================================================
+// VOICE MESSAGES
+// ================================================================
+let mediaRecorder = null;
+let audioChunks = [];
+let recordingStartTime = null;
+let recordingInterval = null;
+
+voiceBtn.addEventListener('click', async () => {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    // Stop recording
+    mediaRecorder.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaRecorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4' });
+    mediaRecorder._stream = stream;
+    audioChunks = [];
+    recordingStartTime = Date.now();
+
+    mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunks.push(e.data); };
+    mediaRecorder._onstopCustom = true;
+    mediaRecorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      clearInterval(recordingInterval);
+      recordingBar.classList.add('hidden');
+      inputRow.classList.remove('hidden');
+      if (!mediaRecorder._sent) {
+        mediaRecorder._sent = true;
+        const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType });
+        const url = URL.createObjectURL(blob);
+        addMessage('you', state.nickname, '', { voice: url });
+        toast('Voice message sent', '🎤');
+        scrollToBottom();
+        socket.emit('voiceMessage', { code: state.roomCode, url, nickname: state.nickname });
+      }
+    };
+
+    mediaRecorder.start();
+    // Show recording UI
+    inputRow.classList.add('hidden');
+    recordingBar.classList.remove('hidden');
+    recordingTimer.textContent = '0:00';
+    let secs = 0;
+    recordingInterval = setInterval(() => {
+      secs++;
+      const m = Math.floor(secs / 60);
+      const s = secs % 60;
+      recordingTimer.textContent = `${m}:${s.toString().padStart(2, '0')}`;
+      if (secs >= 60) { mediaRecorder.stop(); } // max 60s
+    }, 1000);
+  } catch (err) {
+    toast('Microphone access denied', '🚫');
+  }
+});
+
+cancelRecordingBtn.addEventListener('click', () => {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    const tracks = mediaRecorder._stream ? mediaRecorder._stream.getTracks() : [];
+    tracks.forEach(t => t.stop());
+    mediaRecorder.ondataavailable = null;
+    mediaRecorder.onstop = null;
+    mediaRecorder.stop();
+  }
+  clearInterval(recordingInterval);
+  recordingBar.classList.add('hidden');
+  inputRow.classList.remove('hidden');
+});
+
+sendRecordingBtn.addEventListener('click', () => {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    mediaRecorder.stop();
+  }
+  // Recording is already handled in onstop
+});
+
+// ================================================================
+// SIDEBAR DRAWER
+// ================================================================
+function openSidebar() { sidebar.classList.add('open'); overlay.classList.add('open'); }
+function closeSidebar() { sidebar.classList.remove('open'); overlay.classList.remove('open'); }
+function toggleSidebar() { sidebar.classList.contains('open') ? closeSidebar() : openSidebar(); }
+sidebarToggle.addEventListener('click', toggleSidebar);
+sidebarClose.addEventListener('click', closeSidebar);
+overlay.addEventListener('click', closeSidebar);
+
+// ================================================================
+// SWIPE GESTURE
+// ================================================================
+let touchStartX = 0, touchEndX = 0;
+const SWIPE_THRESHOLD = 80;
+document.addEventListener('touchstart', (e) => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
+document.addEventListener('touchend', (e) => {
+  touchEndX = e.changedTouches[0].screenX;
+  const diff = touchEndX - touchStartX;
+  if (Math.abs(diff) < SWIPE_THRESHOLD) return;
+  if (diff > 0 && !sidebar.classList.contains('open')) openSidebar();
+  else if (diff < 0 && sidebar.classList.contains('open')) closeSidebar();
+}, { passive: true });
+
+// ================================================================
+// CHAT INPUT
+// ================================================================
+chatInput.addEventListener('input', () => {
+  const len = chatInput.value.length;
+  charCount.textContent = len;
+  sendBtn.disabled = len === 0;
+  if (len > 500) chatInput.value = chatInput.value.substring(0, 500);
+  if (state.roomCode) socket.emit('typing', { code: state.roomCode, nickname: state.nickname });
+});
+
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+});
+sendBtn.addEventListener('click', sendMessage);
+
+function sendMessage() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  const reply = state.replyTo ? { id: state.replyTo.id, name: state.replyTo.name, text: state.replyTo.text } : null;
+  addMessage('you', state.nickname, text, { replyTo: reply });
+  chatInput.value = '';
+  charCount.textContent = '0';
+  sendBtn.disabled = true;
+  if (reply) { state.replyTo = null; replyBar.classList.remove('open'); }
+  scrollToBottom();
+  socket.emit('chatMessage', { code: state.roomCode, text, nickname: state.nickname, replyTo: reply });
+}
+
+// ================================================================
+// ROOM EXPIRY
+// ================================================================
+function startExpiryTimer(minutes) {
+  if (state.expiryTimer) clearInterval(state.expiryTimer);
+  state.expiryMinutes = minutes;
+  const end = Date.now() + minutes * 60 * 1000;
+
+  function tick() {
+    const left = Math.max(0, end - Date.now());
+    const m = Math.floor(left / 60000);
+    const s = Math.floor((left % 60000) / 1000);
+    const str = `${m}:${s.toString().padStart(2, '0')}`;
+    roomCountdown.textContent = `⌛ ${str}`;
+    sidebarRoomExpiry.textContent = str;
+    if (left <= 0) {
+      clearInterval(state.expiryTimer);
+      toast('Room has expired', '⏰');
+      leaveRoom();
+    }
+  }
+  tick();
+  state.expiryTimer = setInterval(tick, 1000);
+}
+
+// ================================================================
+// ADMIN CONTROLS
+// ================================================================
+function renderUserList() {
+  userList.innerHTML = '';
+  state.users.forEach(u => {
+    const isYou = u.nickname === state.nickname;
+    const isMuted = state.mutedUsers.has(u.nickname);
+    const div = document.createElement('div');
+    div.className = `flex items-center justify-between py-2 px-3 rounded-lg ${isYou ? 'bg-indigo-500/10 border border-indigo-500/20' : 'hover:bg-slate-700/30'} transition-all`;
+    const initial = u.nickname.charAt(0).toUpperCase();
+    let actions = '';
+    if (state.isCreator && !isYou) {
+      actions = `<div class="flex gap-1">
+        <button data-kick="${u.nickname}" class="p-1 rounded text-xs text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-all" title="Kick">🚪</button>
+        <button data-mute="${u.nickname}" class="p-1 rounded text-xs ${isMuted ? 'text-red-400' : 'text-slate-400'} hover:text-orange-400 hover:bg-orange-500/10 transition-all" title="${isMuted ? 'Unmute' : 'Mute'}">${isMuted ? '🔇' : '🔊'}</button>
+      </div>`;
+    }
+    div.innerHTML = `
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-full bg-indigo-500/15 flex items-center justify-center text-xs font-bold text-indigo-400 shrink-0">${initial}</div>
+        <span class="text-sm truncate ${isYou ? 'text-indigo-300 font-semibold' : isMuted ? 'text-slate-500' : 'text-slate-300'}">${escapeHtml(u.nickname)}${isYou ? ' <span class="text-xs text-indigo-500">(you)</span>' : ''}${isMuted ? ' <span class="text-xs text-red-400">[muted]</span>' : ''}</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="user-dot ${isMuted ? 'muted' : 'online'}"></span>
+        ${actions}
+      </div>`;
+    userList.appendChild(div);
+  });
+
+  // Event delegation for kick/mute
+  userList.querySelectorAll('[data-kick]').forEach(btn => {
+    btn.addEventListener('click', () => kickUser(btn.dataset.kick));
+  });
+  userList.querySelectorAll('[data-mute]').forEach(btn => {
+    btn.addEventListener('click', () => muteUser(btn.dataset.mute));
+  });
+
+  onlineCount.textContent = state.users.length;
+  sidebarUserCount.textContent = state.users.length;
+}
+
+function kickUser(nickname) {
+  socket.emit('kick', { code: state.roomCode, nickname });
+}
+
+function muteUser(nickname) {
+  const muted = !state.mutedUsers.has(nickname);
+  socket.emit('mute', { code: state.roomCode, nickname: state.nickname, target: nickname, muted });
+}
+
+// ================================================================
+// CREATE ROOM
+// ================================================================
+createBtn.addEventListener('click', () => {
+  state.nickname = getValidNickname();
+  state.roomCode = generateRoomCode();
+  state.roomName = getRoomName();
+  state.createdAt = new Date();
+  state.mutedUsers = new Set();
+  createBtn.disabled = true;
+  createBtn.innerHTML = '<svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg> Creating...';
+  socket.emit('createRoom', { code: state.roomCode, nickname: state.nickname, name: state.roomName });
+});
+
+// ================================================================
+// JOIN ROOM
+// ================================================================
+joinBtn.addEventListener('click', attemptJoin);
+
+function attemptJoin() {
+  const code = getRoomCode();
+  if (code.length !== 4) return;
+
+  state.nickname = getValidNickname();
+  state.roomCode = code;
+  state.roomName = `Room ${code}`;
+  state.createdAt = new Date();
+  state.mutedUsers = new Set();
+  joinBtn.disabled = true;
+  joinBtn.innerHTML = '<svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg> Joining...';
+  socket.emit('joinRoom', { code, nickname: state.nickname });
+}
+
+// ================================================================
+// SET CHAT UI
+// ================================================================
+function setChatUI() {
+  chatRoomName.textContent = state.roomName;
+  chatRoomCode.textContent = `#${state.roomCode}`;
+  sidebarRoomName.textContent = state.roomName;
+  sidebarRoomCode.innerHTML = `<span class="code-text">${state.roomCode}</span><button class="copy-code-btn p-1 rounded hover:bg-indigo-500/20 transition-all" title="Copy code"><svg class="w-3.5 h-3.5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184" /></svg></button>`;
+  sidebarRoomTime.textContent = state.createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  sidebarNickname.textContent = state.nickname;
+  sidebarAvatar.textContent = state.nickname.charAt(0).toUpperCase();
+  sidebarRole.textContent = state.isCreator ? 'Admin' : 'Member';
+
+  sidebarRoomCode.querySelectorAll('.copy-code-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      navigator.clipboard.writeText(state.roomCode).then(() => toast('Code copied!', '📋')).catch(() => {});
+    });
+  });
+}
+
+// ================================================================
+// LEAVE ROOM
+// ================================================================
+function leaveRoom(emitLeave = true) {
+  if (state.expiryTimer) clearInterval(state.expiryTimer);
+  state.expiryTimer = null;
+  roomCountdown.textContent = '';
+  if (emitLeave && state.roomCode) {
+    socket.emit('leaveRoom', { code: state.roomCode });
+  }
+  resetCodeInputs();
+  clearChat();
+  state.messages = [];
+  state.users = [];
+  state.mutedUsers = new Set();
+  state.replyTo = null;
+  state.roomCode = '';
+  replyBar.classList.remove('open');
+  showScreen(lobbyScreen);
+}
+leaveBtn.addEventListener('click', () => leaveRoom(true));
+
+// ================================================================
+// MESSAGE UTILITIES
+// ================================================================
+function escapeHtml(str) {
+  const d = document.createElement('div');
+  d.textContent = str;
+  return d.innerHTML;
+}
+
+function scrollToBottom() {
+  requestAnimationFrame(() => { chatMessages.scrollTop = chatMessages.scrollHeight; });
+}
+
+function clearChat() {
+  chatMessages.innerHTML = '';
+  state.messages = [];
+  messageElements.clear();
+}
+
+// ================================================================
+// SOCKET.IO EVENTS
+// ================================================================
+socket.on('connect', () => {
+  createBtn.disabled = false;
+  createBtn.innerHTML = '<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg> Create Instant Room';
+  updateJoinBtn();
+});
+
+socket.on('roomCreated', () => {
+  startExpiryTimer(30);
+});
+
+socket.on('roomJoined', ({ users, roomName, isCreator, messages = [] }) => {
+  state.users = users;
+  state.roomName = roomName;
+  state.isCreator = isCreator;
+  createBtn.disabled = false;
+  createBtn.innerHTML = '<svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg> Create Instant Room';
+  updateJoinBtn();
+  clearChat();
+  setChatUI();
+  renderUserList();
+  messages.forEach(m => addMessage(m.type === 'system' ? 'system' : 'friend', m.name || '', m.text, m));
+  showScreen(chatScreen);
+  setTimeout(scrollToBottom, 100);
+  chatInput.focus();
+  sidebarRole.textContent = isCreator ? 'Admin' : 'Member';
+});
+
+socket.on('joinError', (msg) => {
+  toast(msg, '🚫');
+  codeInputs.forEach(inp => {
+    inp.style.borderColor = '#ef4444';
+    inp.style.animation = 'shake 0.4s ease';
+    setTimeout(() => { inp.style.borderColor = ''; inp.style.animation = ''; }, 500);
+  });
+  updateJoinBtn();
+});
+
+socket.on('message', (data) => {
+  addMessage(data.type === 'system' ? 'system' : 'friend', data.name || '', data.text, data);
+  scrollToBottom();
+});
+
+socket.on('userJoined', ({ nickname }) => {
+  if (!state.users.find(u => u.nickname === nickname)) {
+    state.users.push({ nickname });
+    renderUserList();
+  }
+});
+
+socket.on('userLeft', ({ nickname }) => {
+  state.users = state.users.filter(u => u.nickname !== nickname);
+  renderUserList();
+});
+
+socket.on('userMuted', ({ nickname, muted }) => {
+  const u = state.users.find(u => u.nickname === nickname);
+  if (u) u.muted = muted;
+  renderUserList();
+});
+
+socket.on('chatMessage', (data) => {
+  if (state.mutedUsers.has(data.name)) return;
+  addMessage('friend', data.name, data.text, { replyTo: data.replyTo });
+  scrollToBottom();
+});
+
+socket.on('fileMessage', ({ name, file }) => {
+  if (state.mutedUsers.has(name)) return;
+  addMessage('friend', name, '', { file });
+  scrollToBottom();
+});
+
+socket.on('voiceMessage', ({ name, voice }) => {
+  if (state.mutedUsers.has(name)) return;
+  addMessage('friend', name, '', { voice });
+  scrollToBottom();
+});
+
+socket.on('reaction', ({ msgId, emoji, add }) => {
+  const msg = state.messages.find(m => m.id === msgId);
+  if (!msg) return;
+  if (add) msg.reactions.push(emoji);
+  else msg.reactions = msg.reactions.filter(r => r !== emoji);
+  updateMessageReactions(msgId);
+});
+
+socket.on('typing', ({ nickname }) => {
+  typingName.textContent = nickname;
+  typingIndicator.classList.remove('hidden');
+  clearTimeout(window.typingTimer);
+  window.typingTimer = setTimeout(() => typingIndicator.classList.add('hidden'), 3000);
+});
+
+socket.on('kicked', () => {
+  toast('You were kicked from the room', '🚪');
+  leaveRoom(false);
+});
+
+socket.on('muted', () => {
+  toast('You have been muted', '🔇');
+});
+
+socket.on('newAdmin', () => {
+  state.isCreator = true;
+  sidebarRole.textContent = 'Admin';
+  toast('You are now the room admin', '👑');
+});
+
+socket.on('roomExpired', () => {
+  toast('Room has expired', '⏰');
+  leaveRoom(false);
+});
+
+socket.on('disconnect', () => {
+  toast('Disconnected from server', '🔌');
+});
+
+socket.on('connect_error', () => {
+  toast('Cannot reach server', '🚫');
+});
+
+// ================================================================
+// ENTER KEY ON LOBBY
+// ================================================================
+nicknameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') createBtn.click(); });
+roomNameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') createBtn.click(); });
+
+// ================================================================
+// INIT
+// ================================================================
+showScreen(lobbyScreen);
+nicknameInput.focus();
+updateJoinBtn();
+</script>
+</body>
+</html>
